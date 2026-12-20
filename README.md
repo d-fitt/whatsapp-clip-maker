@@ -1,20 +1,24 @@
-# WhatsApp Clip Maker
+# YouTube Clip Maker
 
-A local Windows clip editor that opens in your browser. Paste a YouTube link for chapters and a start link, or open a video file to preview and export an exact time range. Windows Snipping Tool MP4 recordings open directly from disk.
+A native Windows app for sharing YouTube start links and saving excerpts as MP4. Paste a link or open a local recording, play the video in the app, and set the start and end with the timeline, chapters, or time fields.
 
 ## Run on Windows
 
-1. Extract the ZIP or clone the repository.
-2. Make sure Python 3.10 or newer with Tk, FFmpeg and FFprobe are on PATH. Install Node.js 20 or newer or Deno for YouTube lookups.
-3. Double-click **Start Clip Maker.cmd**. On first launch it installs the YouTube helper in a virtual environment inside the app folder.
-4. Click **Exit** in Clip Maker when finished.
+Double-click **YouTube Clip Maker.exe**. The executable includes Python and the YouTube helper. It uses an installed copy of 64-bit VLC 3 for playback, FFmpeg and FFprobe on PATH for export, and Node.js or Deno for YouTube support.
 
-## Share a link or file
+The window opens before media inspection begins. Local videos play from disk. YouTube video can start streaming once the extractor finds a compatible stream. When a stream is unavailable, a matching local video can be opened in the player.
 
-- **YouTube**. Paste a link and load the video. Pick a chapter or enter times such as `1:10` and `1:40.250`. **Copy start link** opens the original video at the start time and playback continues. If YouTube metadata is unavailable, enter the start time manually.
-- **MP4**. Open a local recording or attach the matching source to a loaded YouTube video. Use locally downloaded originals or the built-in YouTube source action only for media you have permission to download and use. If an extractor fails, the original file is the fallback. Preview the range, choose a preset and save. The preview uses the browser's installed media decoders.
-- **Size**. Standard targets about 6 MB per 30 seconds and Gameplay targets about 8–12 MB. Exports use H.264/AAC MP4 where audio is present, up to 720p at 30 fps. **Fit to limit** lowers the bitrate and verifies the finished file. The slower-connection fit uses up to 480p. **Trim shorter** returns focus to End. The actual file size appears after export.
+## Share and export
 
-The app serves the UI and selected media only on your PC. YouTube lookup and source downloads contact YouTube. Files are saved locally for you to attach in WhatsApp.
+- **Copy share text** copies the YouTube title when available, a link that starts at the selected time, and the original URL for the full video. The timed link keeps playing past the clip's end.
+- **Export MP4** saves just the selected range. Use **Open video file** for media you own, including Windows Snipping Tool recordings. **Download source for export** is available for videos you own or have permission to download and use.
+- **Standard** targets about 6 MB per 30 seconds. **Gameplay** targets about 8–12 MB. Both use H.264 video at up to 720p and 30 fps, plus AAC audio when present.
+- Choose the WhatsApp attachment limit before exporting. **Fit to limit** reduces the bitrate and verifies the finished size. For the 64 MB video limit it also uses up to 480p. **Trim shorter** takes you to the End field. The app shows the actual file size after saving.
+
+You attach and send the finished file in WhatsApp. The app saves clips on your PC.
+
+## Source and build
+
+To run from source on Windows, use Python 3.10 or newer with Tk and double-click **Start Clip Maker.cmd**. To build the executable, install `requirements-build.txt` and run `python build_windows.py`. The executable appears in `outputs`.
 
 [WhatsApp attachment limits](https://faq.whatsapp.com/453914586839706/?cms_platform=windows-desktop) · [YouTube Studio downloads](https://support.google.com/youtube/answer/56100)

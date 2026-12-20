@@ -21,7 +21,7 @@ if errorlevel 1 (
   "%CLIP_PYTHON%" -m pip install -r requirements.txt
   if errorlevel 1 echo YouTube lookup is unavailable. Local clips and start links still work.
 )
-"%CLIP_PYTHON%" clip_maker.py
+"%CLIP_PYTHON%" windows_app.py
 if errorlevel 1 goto failed
 exit /b 0
 
