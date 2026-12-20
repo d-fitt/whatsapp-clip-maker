@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhatsApp Clip Maker</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --ink: light-dark(#14271f, #ecf5ee);
+    --dim: light-dark(#53645b, #adbfaf);
+    --line: light-dark(#d6e2da, #374b40);
+    --surface: light-dark(#fff, #1a2720);
+    --paper: light-dark(#edf4ef, #111b16);
+    --green: light-dark(#176345, #a8edc6);
+    --mint: light-dark(#e0f2e7, #264631);
+    --on-green: light-dark(#fff, #112a1e);
+    --error: light-dark(#a12b2b, #ffc1ba);
+    font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+    background: var(--paper);
+    color: var(--ink);
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 19px; line-height: 1.2; }
+  h2 { font-size: 16px; }
+  small, .secondary { color: var(--dim); font-size: 13px; }
+  a { color: var(--green); }
+  button, .button, input, select { font: inherit; color: inherit; min-width: 0; }
+  button, .button, input:not([type=range],[type=checkbox]), select {
+    border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 8px 11px;
+  }
+  button, .button { font-weight: 600; cursor: pointer; text-decoration: none; }
+  button:hover:not(:disabled), .button:hover { border-color: var(--green); }
+  button:disabled { opacity: .55; cursor: default; }
+  button[aria-pressed=true] { color: var(--green); border-color: var(--green); background: var(--mint); }
+  input[type=range], input[type=checkbox] { accent-color: var(--green); }
+  button.primary { background: var(--green); color: var(--on-green); border-color: var(--green); }
+  header { background: var(--surface); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1200px; margin: auto; display: flex; align-items: center; gap: 12px; padding: 13px 22px; }
+  .brand { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 10px; background: var(--green); color: var(--on-green); font-size: 20px; }
+  #exit { margin-left: auto; }
+  main { max-width: 1200px; margin: auto; padding: 18px 22px 28px; display: grid; gap: 14px; }
+  .panel { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row.between { justify-content: space-between; }
+  .grow { flex: 1; }
+  .source-tools { padding-bottom: 11px; border-bottom: 1px solid var(--line); }
+  form input { flex: 1 1 200px; }
+  .source-status:empty, .status:empty { display: none; }
+  .status { color: var(--green); overflow-wrap: anywhere; }
+  .error { color: var(--error); }
+  .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, .46fr); align-items: start; gap: 14px; }
+  .stack { display: grid; align-content: start; gap: 8px; min-width: 0; }
+  .editor, aside { gap: 14px !important; }
+  .preview { padding: 0; overflow: hidden; gap: 0; }
+  .stage {
+    display: grid; place-items: center; aspect-ratio: 2.35; min-height: 160px; padding: 20px;
+    text-align: center; color: #e8f9ec;
+    background: linear-gradient(#c2f4ce15 1px,transparent 1px) center/28px 28px,
+      linear-gradient(90deg,#c2f4ce15 1px,transparent 1px) center/28px 28px,
+      radial-gradient(ellipse at 96% 120%,#3a8967,transparent 60%),#132c25;
+  }
+  .stage p { font-weight: 650; font-size: clamp(20px, 3.5vw, 36px); letter-spacing: -.04em; overflow-wrap: anywhere; }
+  .stage a { color: #132c25; background: #dcf5e3; border: 0; }
+  .stage small { color: #c1e1cb; }
+  video { display: block; width: 100%; aspect-ratio: 2.35; background: #101b15; }
+  .preview-bar { padding: 9px 12px; }
+  .preview-bar input { flex: 1 1 70px; }
+  .time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .track { position: relative; height: 24px; overflow: hidden; border-radius: 5px; background: repeating-linear-gradient(90deg, var(--paper) 0 11px, var(--line) 11px 12px); }
+  #selection { position: absolute; height: 100%; border-inline: 3px solid var(--green); background: var(--mint); }
+  #playhead { position: absolute; height: 100%; width: 2px; background: var(--ink); }
+  .fields, .presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  #chapters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(137px, 100%), 1fr)); gap: 8px; }
+  .presets button, #chapters button { text-align: left; overflow-wrap: anywhere; }
+  .presets small, #chapters small { display: block; }
+  .tint { background: var(--mint); padding: 9px; border-radius: 8px; }
+  .size { font-size: 23px; font-weight: 660; }
+  @media (max-width: 730px) { .workspace { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 400px) { main, .bar { padding-inline: 10px; } }
+</style>
+<header><div class="bar"><span class="brand" aria-hidden="true">✂</span><h1>WhatsApp Clip Maker</h1><button type="button" id="exit">Exit</button></div></header>
+<main>
+  <section class="panel" aria-label="Source">
+    <div class="row source-tools">
+      <button type="button" id="youtube-mode" aria-pressed="true">YouTube</button>
+      <button type="button" id="local-mode" aria-pressed="false">Local recording</button>
+      <small id="file-info"></small>
+    </div>
+    <form id="youtube-form" class="row">
+      <input id="url" type="text" inputmode="url" aria-label="YouTube URL" placeholder="Paste a YouTube URL" required autocomplete="off">
+      <button class="primary" type="submit">Load video</button>
+    </form>
+    <div class="row" id="local-tools" hidden><button type="button" id="pick">Open video file</button><small>Works with Windows Snipping Tool recordings.</small></div>
+    <p id="source-status" class="source-status secondary" role="status"></p>
+  </section>
+  <div class="workspace">
+    <section class="editor stack" aria-label="Clip editor">
+      <section class="panel preview" aria-label="Video preview">
+        <div class="stage" id="stage">
+          <div class="stack">
+            <p id="stage-title">Choose a video to start</p>
+            <a class="button" id="watch" target="_blank" rel="noopener noreferrer" hidden>Preview on YouTube</a>
+          </div>
+        </div>
+        <video id="video" preload="metadata" playsinline controls hidden aria-label="Source video"></video>
+        <div class="row preview-bar" id="preview-bar" hidden>
+          <button type="button" id="play">Preview selection</button>
+          <input type="range" id="seek" min="0" value="0" step="0.01" aria-label="Preview position in seconds">
+          <small class="time" id="clock"></small>
+        </div>
+      </section>
+      <section class="panel" id="chapter-panel" hidden><h2>Chapters</h2><div id="chapters"></div></section>
+      <section class="panel">
+        <div class="row between"><h2>Clip range</h2><small class="time" id="duration"></small></div>
+        <div class="track" id="track" aria-hidden="true"><div id="selection"></div><div id="playhead"></div></div>
+        <div class="fields">
+          <label class="stack">Start<input id="start" type="text" inputmode="decimal" value="0:00" disabled></label>
+          <label class="stack">End<input id="end" type="text" inputmode="decimal" value="0:00" disabled></label>
+        </div>
+        <small class="status error" id="range-error" role="alert"></small>
+      </section>
+    </section>
+    <aside class="stack" aria-label="Share options">
+      <section class="panel" id="link-panel">
+        <h2>Share a YouTube link</h2>
+        <small id="link-note">Add a YouTube video to make a start link.</small>
+        <button type="button" id="copy" disabled>Copy start link</button>
+        <small id="copy-status" class="status" role="status"></small>
+        <input id="copy-fallback" aria-label="Start link" readonly hidden>
+      </section>
+      <section class="panel">
+        <h2>Export an MP4</h2>
+        <div id="attach" class="stack" hidden>
+          <button type="button" id="attach-file">Use a matching local source</button>
+          <label class="secondary"><input type="checkbox" id="authorized"> I have permission to download and use this video.</label>
+          <button type="button" id="download" disabled>Load authorized YouTube source</button>
+        </div>
+        <div class="presets" aria-label="Export preset">
+          <button type="button" id="standard" aria-pressed="true">Standard<small id="standard-size">~6 MB / 30 sec</small></button>
+          <button type="button" id="gameplay" aria-pressed="false">Gameplay<small id="gameplay-size">~8–12 MB / 30 sec</small></button>
+        </div>
+        <label class="stack">Send in WhatsApp as
+          <select id="limit">
+            <option value="64000000">Video · 64 MB (slower connection)</option>
+            <option value="100000000">Video · 100 MB (faster connection)</option>
+            <option value="2000000000">Document · 2 GB</option>
+          </select>
+        </label>
+        <small><a href="https://faq.whatsapp.com/453914586839706/?cms_platform=windows-desktop" target="_blank" rel="noopener noreferrer">WhatsApp attachment limits</a></small>
+        <div class="row between">
+          <div><small>Estimated size</small><div class="size time" id="estimate" aria-live="polite">—</div></div>
+          <small id="quality">Up to 720p · 30 fps</small>
+        </div>
+        <div class="stack tint" id="fit-panel" hidden>
+          <small id="fit-message"></small>
+          <div class="row"><button type="button" id="fit">Fit to limit</button><button type="button" id="trim">Trim shorter</button></div>
+        </div>
+        <button type="button" id="export" class="primary" disabled>Export MP4</button>
+        <small id="export-status" class="status" role="status"></small>
+        <button type="button" id="reveal" hidden>Show in folder</button>
+      </section>
+    </aside>
+  </div>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const state = {
+    mode: "youtube", youtube: null, media: null, start: 0, end: 0,
+    preset: "standard", fit: false, valid: false, busy: false,
+    playingSelection: false, lastExport: null, exportTooLarge: false
+  };
+  const video = $("video");
+  const number = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+  const size = bytes => bytes < 100000 ? Math.ceil(bytes / 1000) + " KB" : number.format(bytes / 1000000) + " MB";
+  const stamp = seconds => {
+    const ms = Math.round(seconds * 1000);
+    const remainder = String(Math.floor(ms / 1000) % 60).padStart(2, "0");
+    const decimal = String(ms % 1000).padStart(3, "0").replace(/0+$/, "");
+    return Math.floor(ms / 60000) + ":" + remainder + (decimal ? "." + decimal : "");
+  };
+  function parseTime(value) {
+    const text = value.trim();
+    if (/^\d+(?:\.\d{1,3})?$/.test(text)) return Number(text);
+    const parts = /^(?:(\d+):)?(\d+):([0-5]?\d(?:\.\d{1,3})?)$/.exec(text);
+    return parts ? Number(parts[1] || 0) * 3600 + Number(parts[2]) * 60 + Number(parts[3]) : NaN;
+  }
+  function canonicalUrl(raw) {
+    try {
+      const url = new URL(raw.trim());
+      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
+      const parts = url.pathname.split("/").filter(Boolean);
+      const id = url.hostname === "youtu.be" ? parts[0]
+        : ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(url.hostname)
+          ? parts[0] === "watch" ? url.searchParams.get("v") : ["shorts", "live", "embed"].includes(parts[0]) ? parts[1] : ""
+          : "";
+      return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? "https://www.youtube.com/watch?v=" + id : null;
+    } catch {
+      return null;
+    }
+  }
+  async function api(action, data = {}) {
+    const reply = await fetch(action, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
+    });
+    const result = await reply.json();
+    if (!reply.ok) throw new Error(result.error || "The action could not be completed.");
+    return result;
+  }
+  function status(id, message, error = false) {
+    $(id).textContent = message;
+    $(id).classList.toggle("error", error);
+  }
+  function setBusy(busy) {
+    state.busy = busy;
+    for (const control of document.querySelectorAll(".source-tools button, form button, form input, #pick, #exit, #attach-file, #start, #end, #standard, #gameplay, #limit")) {
+      control.disabled = busy;
+    }
+    render();
+  }
+  const total = () => state.media?.duration || state.youtube?.duration || 0;
+  const hasSource = () => Boolean(state.media || state.youtube);
+  const timedLink = () => state.youtube.url + "&t=" + Math.floor(state.start) + "s";
+  const limitValue = () => Number($("limit").value);
+  function estimate() {
+    const duration = Math.max(0, state.end - state.start);
+    const raw = duration * (state.preset === "standard" ? 200000 : 333333.375);
+    return { duration, raw, effective: state.fit ? Math.min(raw, limitValue() * .95) : raw };
+  }
+  function render() {
+    const youtube = state.mode === "youtube";
+    const { duration, raw, effective } = estimate();
+    const tooLarge = raw > limitValue() || state.exportTooLarge;
+    $("youtube-mode").setAttribute("aria-pressed", youtube);
+    $("local-mode").setAttribute("aria-pressed", !youtube);
+    $("youtube-form").hidden = !youtube;
+    $("local-tools").hidden = youtube;
+    $("link-panel").hidden = !youtube;
+    $("attach").hidden = !state.youtube || Boolean(state.media);
+    $("download").disabled = state.busy || !$("authorized").checked;
+    $("copy").disabled = !state.youtube || !state.valid;
+    $("start").disabled = $("end").disabled = state.busy || !hasSource();
+    $("link-note").textContent = state.youtube ? "Starts at " + stamp(Math.floor(state.start)) + " and keeps playing."
+      : "Add a YouTube video to make a start link.";
+    $("watch").hidden = !state.youtube;
+    if (state.youtube) $("watch").href = timedLink();
+    $("stage").hidden = Boolean(state.media);
+    $("stage-title").textContent = state.youtube?.title || "Choose a video to start";
+    $("preview-bar").hidden = video.hidden = !state.media;
+    $("play").disabled = !state.valid;
+    $("file-info").textContent = state.media ? state.media.name + " · " + size(state.media.bytes) : "";
+    $("duration").textContent = state.valid && duration ? stamp(duration) + " selected" : "";
+    $("track").hidden = !total();
+    if (total()) {
+      $("selection").style.left = state.start / total() * 100 + "%";
+      $("selection").style.width = duration / total() * 100 + "%";
+    }
+    for (const key of ["standard", "gameplay"]) $(key).setAttribute("aria-pressed", state.preset === key);
+    $("standard-size").textContent = duration ? "~" + size(duration * 200000) : "~6 MB / 30 sec";
+    $("gameplay-size").textContent = duration
+      ? "~" + size(duration * 266667) + " to " + size(duration * 400000) : "~8–12 MB / 30 sec";
+    $("estimate").textContent = duration && state.valid ? "~" + size(effective) : "—";
+    $("quality").textContent = (state.fit && limitValue() === 64000000 ? "Up to 480p" : "Up to 720p") + " · 30 fps";
+    $("fit-panel").hidden = !state.media || !tooLarge;
+    $("fit-message").textContent = state.fit ? "Quality adjusted to fit the selected limit."
+      : "Over the " + $("limit").selectedOptions[0].label.split(" · ")[1].split(" (")[0] + " attachment limit.";
+    $("fit").disabled = state.fit || state.busy;
+    $("trim").disabled = state.busy;
+    $("export").disabled = state.busy || !state.media || !state.valid || (tooLarge && !state.fit);
+    $("reveal").hidden = !state.lastExport;
+    for (const button of $("chapters").children) {
+      const { start, end } = button.dataset;
+      button.disabled = state.busy;
+      button.setAttribute("aria-pressed", +start === state.start && +end === state.end);
+    }
+  }
+  function updatePosition() {
+    $("seek").value = video.currentTime;
+    $("clock").textContent = stamp(video.currentTime) + " / " + stamp(total());
+    $("playhead").style.left = Math.min(99.6, video.currentTime * 100 / (total() || 1)) + "%";
+  }
+  function clearExport() {
+    state.fit = state.exportTooLarge = false;
+    state.lastExport = null;
+    status("export-status", "");
+  }
+  function range(start, end) {
+    Object.assign(state, { start, end, valid: true, playingSelection: false });
+    $("start").value = stamp(start);
+    $("end").value = stamp(end);
+    if (state.media && video.readyState) {
+      video.pause();
+      video.currentTime = start;
+      updatePosition();
+    }
+    status("range-error", "");
+    status("copy-status", "");
+    $("copy-fallback").hidden = true;
+    clearExport();
+    render();
+  }
+  function checkRange() {
+    const start = parseTime($("start").value);
+    const end = parseTime($("end").value);
+    const max = total() || Infinity;
+    if (!(start >= 0 && end >= start && end <= max + .0005 && (!state.media || end - start >= .034))) {
+      state.valid = false;
+      status("range-error", "Enter a valid start and end time within the source.");
+      render();
+      return;
+    }
+    range(start, end);
+  }
+  function setChapters(chapters) {
+    const container = $("chapters");
+    container.replaceChildren();
+    for (const chapter of chapters) {
+      const start = Math.round(chapter.start_time * 1000) / 1000;
+      const end = Math.min(Math.round(total() * 1000) / 1000, Math.round(chapter.end_time * 1000) / 1000);
+      if (!Number.isFinite(start) || !(start >= 0 && start < end)) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      const time = document.createElement("small");
+      time.textContent = stamp(start);
+      button.append(time, document.createTextNode(chapter.title || "Chapter"));
+      Object.assign(button.dataset, { start, end });
+      button.addEventListener("click", () => {
+        if (!total() || end > total() + .001) {
+          status("range-error", "This chapter extends beyond the attached source.", true);
+          return;
+        }
+        range(start, end);
+      });
+      container.append(button);
+    }
+    $("chapter-panel").hidden = !container.children.length;
+  }
+  function resetSource() {
+    state.youtube = state.media = null;
+    state.valid = false;
+    state.start = state.end = 0;
+    state.playingSelection = false;
+    video.removeAttribute("src");
+    video.load();
+    $("start").value = $("end").value = "0:00";
+    $("authorized").checked = false;
+    $("copy-fallback").hidden = true;
+    for (const key of ["copy-status", "source-status", "range-error"]) status(key, "");
+    setChapters([]);
+    clearExport();
+  }
+  function loadMedia(media, fromYouTube) {
+    const oldEnd = state.end;
+    const oldStart = state.start;
+    state.media = media;
+    video.src = media.url;
+    $("seek").max = media.duration;
+    const accepted = fromYouTube && oldStart < oldEnd && oldEnd <= media.duration + .0005;
+    range(accepted ? oldStart : 0, accepted ? oldEnd : Math.min(30, Math.round(media.duration * 1000) / 1000));
+    updatePosition();
+  }
+  async function pickFile(attach) {
+    setBusy(true);
+    status("source-status", "Choose a source video in the file dialog.");
+    try {
+      const media = await api("pick");
+      if (media) loadMedia(media, attach);
+      status("source-status", media && attach ? "Local source attached. Check the selected range in the preview." : "");
+    } catch (error) {
+      status("source-status", error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  for (const mode of ["youtube", "local"]) {
+    $(mode + "-mode").addEventListener("click", () => {
+      if (mode === state.mode) return;
+      state.mode = mode;
+      resetSource();
+      render();
+    });
+  }
+  $("youtube-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const url = canonicalUrl($("url").value);
+    if (!url) {
+      status("source-status", "Paste a valid YouTube video URL.", true);
+      return;
+    }
+    resetSource();
+    state.youtube = { url, title: "YouTube video", duration: 0 };
+    range(0, 30);
+    setBusy(true);
+    status("source-status", "Looking for video details and chapters…");
+    try {
+      state.youtube = await api("youtube", { url });
+      range(0, Math.min(30, Math.round((total() || 30) * 1000) / 1000));
+      setChapters(state.youtube.chapters);
+      status("source-status", $("chapter-panel").hidden ? "Set a clip range using the time fields." : "");
+    } catch {
+      status("source-status", "Video details are unavailable. You can still set a start time and copy the link.");
+    } finally {
+      setBusy(false);
+    }
+  });
+  $("pick").addEventListener("click", () => pickFile(false));
+  $("attach-file").addEventListener("click", () => pickFile(true));
+  $("authorized").addEventListener("change", render);
+  $("download").addEventListener("click", async () => {
+    setBusy(true);
+    status("source-status", "Loading authorized media. This can take a few minutes.");
+    try {
+      loadMedia(await api("youtube-source", { url: state.youtube.url, authorized: $("authorized").checked }), true);
+      status("source-status", "Source ready to preview.");
+    } catch (error) {
+      status("source-status", error.message + " You can use a matching local source instead.", true);
+    } finally {
+      setBusy(false);
+    }
+  });
+  for (const key of ["start", "end"]) {
+    $(key).addEventListener("change", checkRange);
+    $(key).addEventListener("keydown", event => {
+      if (event.key === "Enter") $(key).blur();
+    });
+  }
+  video.addEventListener("loadedmetadata", () => {
+    video.currentTime = state.start;
+    updatePosition();
+  });
+  video.addEventListener("error", () => {
+    if (state.media) status("source-status", "This browser could not preview the source format. Try opening an H.264 MP4.", true);
+  });
+  video.addEventListener("timeupdate", () => {
+    if (state.playingSelection && video.currentTime >= state.end) {
+      video.pause();
+      video.currentTime = state.end;
+    }
+    updatePosition();
+  });
+  for (const event of ["pause", "ended"]) video.addEventListener(event, () => {
+    state.playingSelection = false;
+    $("play").textContent = "Preview selection";
+  });
+  $("seek").addEventListener("input", () => {
+    video.pause();
+    video.currentTime = Number($("seek").value);
+  });
+  $("play").addEventListener("click", async () => {
+    if (!video.paused) {
+      video.pause();
+      return;
+    }
+    try {
+      video.currentTime = state.start;
+      state.playingSelection = true;
+      await video.play();
+      $("play").textContent = "Pause preview";
+    } catch (error) {
+      state.playingSelection = false;
+      status("source-status", error.message, true);
+    }
+  });
+  $("copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(timedLink());
+      status("copy-status", "Start link copied.");
+    } catch {
+      $("copy-fallback").hidden = false;
+      $("copy-fallback").value = timedLink();
+      $("copy-fallback").select();
+      status("copy-status", "Press Ctrl+C to copy the selected link.");
+    }
+  });
+  for (const key of ["standard", "gameplay"]) $(key).addEventListener("click", () => {
+    state.preset = key;
+    clearExport();
+    render();
+  });
+  $("limit").addEventListener("change", () => { clearExport(); render(); });
+  $("fit").addEventListener("click", () => { state.fit = true; render(); });
+  $("trim").addEventListener("click", () => { $("end").focus(); $("end").select(); });
+  $("export").addEventListener("click", async () => {
+    setBusy(true);
+    state.lastExport = null;
+    status("export-status", "Choose where to save the clip. Export runs locally.");
+    try {
+      const result = await api("export", {
+        id: state.media.id, start: state.start, end: state.end,
+        preset: state.preset, limit: limitValue(), fit: state.fit
+      });
+      state.lastExport = result;
+      status("export-status", result ? result.name + " · Actual size " + size(result.bytes) : "");
+    } catch (error) {
+      state.exportTooLarge = /exceeded the selected limit/.test(error.message);
+      if (state.exportTooLarge) state.fit = false;
+      status("export-status", error.message, true);
+    } finally {
+      setBusy(false);
+    }
+  });
+  $("reveal").addEventListener("click", async () => {
+    try {
+      await api("reveal", { id: state.lastExport.id });
+    } catch (error) {
+      status("export-status", error.message, true);
+    }
+  });
+  $("exit").addEventListener("click", async () => {
+    try {
+      await api("quit");
+      document.querySelector("main").replaceChildren(Object.assign(document.createElement("p"), {
+        textContent: "Clip Maker has exited. You can close this tab."
+      }));
+      $("exit").disabled = true;
+    } catch (error) {
+      status("source-status", error.message, true);
+    }
+  });
+  render();
+</script>
+</html>
