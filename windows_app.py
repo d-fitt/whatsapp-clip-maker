@@ -1,6 +1,7 @@
 """Native Windows entry point for YouTube Clip Maker."""
 
 import ctypes
+import json
 import math
 import os
 import queue
@@ -12,10 +13,12 @@ import tempfile
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 import webbrowser
+import winreg
 
 from clip_maker import ClipError, PRESETS, encode, fetch_youtube, probe, youtube_url
+from youtube_surface import YouTubeSurface
 
 
 NAME = "YouTube Clip Maker"
@@ -25,6 +28,29 @@ LIMITS = {
     "Document · 2 GB": 2_000_000_000,
 }
 VIDEO_FILES = [("Video files", "*.mp4 *.mov *.mkv *.webm *.avi *.m4v"), ("All files", "*.*")]
+PALETTES = {
+    "light": dict(background="#edf3ef", panel="#ffffff", field="#f7faf8", text="#162a21", muted="#52675b",
+                  border="#d0dfd6", accent="#14644a", on_accent="#ffffff", hover="#deeee5", selected="#d3eddf",
+                  stage="#112e26", stage_text="#e2faee", disabled="#81918a"),
+    "dark": dict(background="#111b19", panel="#1a2925", field="#15221f", text="#edf7f1", muted="#b1c5bb",
+                 border="#40554c", accent="#89e3b9", on_accent="#112b21", hover="#2b443a", selected="#285441",
+                 stage="#0d1815", stage_text="#cef4df", disabled="#81998e"),
+}
+
+
+def preferred_theme():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return "light" if winreg.QueryValueEx(key, "AppsUseLightTheme")[0] else "dark"
+    except OSError:
+        return "light"
+
+
+def set_dpi_awareness():
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except AttributeError:
+        ctypes.windll.user32.SetProcessDPIAware()
 
 
 class VLCPlayer:
@@ -139,26 +165,15 @@ def size_label(size):
     return f"{size / 1_000_000:.1f} MB"
 
 
-def youtube_preview(url):
-    info = fetch_youtube(url)
-    formats = [
-        item for item in info.get("formats", [])
-        if item.get("url", "").startswith("https://")
-        and item.get("protocol") == "https"
-        and item.get("ext") == "mp4"
-        and item.get("vcodec") not in ("none", None)
-        and item.get("acodec") not in ("none", None)
-        and not item.get("has_drm")
-    ]
-    best = max(formats, key=lambda item: (item.get("height") or 0, item.get("tbr") or 0), default={})
-    return info, best.get("url")
-
-
 class ClipMaker:
     def __init__(self, root, scratch):
         self.root = root
         self.scratch = Path(scratch)
         self.player = None
+        self.embedded = None
+        self.showing_youtube = False
+        self.youtube_running = False
+        self.youtube_error = None
         self.position = 0
         self.pending_seek = None
         self.preview_location = None
@@ -175,6 +190,15 @@ class ClipMaker:
         self.destination = None
         self.busy = False
         self.completed = queue.Queue()
+        self.dpi = 96
+        self.settings = Path(os.environ.get("LOCALAPPDATA", scratch)) / "YouTube Clip Maker" / "settings.json"
+        self.theme = preferred_theme()
+        try:
+            saved_theme = json.loads(self.settings.read_text(encoding="utf-8")).get("theme")
+            if saved_theme in PALETTES:
+                self.theme = saved_theme
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
         self.status = tk.StringVar(value="Paste a YouTube link or open a local recording.")
         self.export_status = tk.StringVar()
         self.url = tk.StringVar()
@@ -182,37 +206,35 @@ class ClipMaker:
         self.end_text = tk.StringVar(value="0:00")
         self.preset = tk.StringVar(value="Standard")
         self.limit = tk.StringVar(value=next(iter(LIMITS)))
-        self.chapter = tk.StringVar()
+        self.setting_range = False
         self.render_window()
         self.root.after(90, self.tick)
 
     def render_window(self):
         root = self.root
         root.title(NAME)
-        root.geometry("1100x740")
-        root.minsize(850, 610)
-        root.configure(background="#edf4ef")
         root.protocol("WM_DELETE_WINDOW", self.close)
         icon = Path(__file__).with_name("ClipMaker.ico")
+        if not icon.exists():
+            icon = Path(__file__).parent / "work" / "native-build" / "ClipMaker.ico"
         if icon.exists():
             root.iconbitmap(icon)
 
-        style = ttk.Style(root)
-        style.theme_use("clam")
-        style.configure(".", font=("Segoe UI", 10), foreground="#172b21", background="#edf4ef")
-        style.configure("Panel.TFrame", background="#ffffff")
-        style.configure("Panel.TLabel", background="#ffffff")
-        style.configure("Heading.TLabel", background="#ffffff", font=("Segoe UI Semibold", 11))
-        style.configure("Title.TLabel", font=("Segoe UI Semibold", 18))
-        style.configure("Size.TLabel", background="#ffffff", font=("Segoe UI Semibold", 17))
-        style.configure("TButton", padding=(10, 6))
-        style.configure("Action.TButton", background="#176345", foreground="#ffffff")
-        style.map("Action.TButton", background=[("disabled", "#6e8a7c"), ("active", "#207650")])
-        style.configure("TCombobox", padding=(4, 3))
-
-        main = ttk.Frame(root, padding=16)
+        self.style = ttk.Style(root)
+        self.style.theme_use("clam")
+        self.fonts = {
+            "body": font.Font(root, family="Segoe UI"),
+            "title": font.Font(root, family="Segoe UI Semibold"),
+            "heading": font.Font(root, family="Segoe UI Semibold"),
+            "size": font.Font(root, family="Segoe UI Semibold"),
+        }
+        self.main = main = ttk.Frame(root, padding=16)
         main.pack(fill="both", expand=True)
-        ttk.Label(main, text=NAME, style="Title.TLabel").pack(anchor="w", pady=(0, 11))
+        header = ttk.Frame(main)
+        header.pack(fill="x", pady=(0, 11))
+        ttk.Label(header, text=NAME, style="Title.TLabel").pack(side="left")
+        self.theme_button = ttk.Button(header, command=self.toggle_theme, style="Secondary.TButton")
+        self.theme_button.pack(side="right")
         source = ttk.Frame(main)
         source.pack(fill="x")
         self.url_entry = ttk.Entry(source, textvariable=self.url)
@@ -222,22 +244,26 @@ class ClipMaker:
         self.load_button.pack(side="left", padx=(8, 0))
         self.open_button = ttk.Button(source, text="Open video file", command=self.open_file)
         self.open_button.pack(side="left", padx=(8, 0))
-        ttk.Label(main, textvariable=self.status, wraplength=790).pack(anchor="w", fill="x", pady=(6, 12))
+        self.watch_button = ttk.Button(source, text="Open on YouTube", command=self.watch_source)
+        self.watch_button.pack(side="left", padx=(8, 0))
+        self.source_status = ttk.Label(main, textvariable=self.status, style="Muted.TLabel")
+        self.source_status.pack(anchor="w", fill="x", pady=(6, 12))
 
-        body = ttk.Frame(main)
+        self.body = body = ttk.Frame(main)
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
         body.columnconfigure(1, minsize=295)
         body.rowconfigure(0, weight=1)
-        editor = ttk.Frame(body, padding=12, style="Panel.TFrame")
+        self.editor = editor = ttk.Frame(body, padding=12, style="Panel.TFrame")
         editor.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         editor.columnconfigure(0, weight=1)
         editor.rowconfigure(0, weight=1, minsize=170)
         self.video = tk.Frame(editor, background="#132c25", highlightthickness=0)
         self.video.grid(row=0, column=0, sticky="nsew")
+        self.video.bind("<Configure>", self.resize_player)
         self.placeholder = tk.Label(
             self.video, text="Choose a video to start", background="#132c25",
-            foreground="#e6f7ec", font=("Segoe UI Semibold", 17)
+            foreground="#e6f7ec", font=self.fonts["size"]
         )
         self.placeholder.place(relx=.5, rely=.5, anchor="center")
 
@@ -274,21 +300,40 @@ class ClipMaker:
         self.end_text.trace_add("write", self.range_changed)
         self.duration_label = ttk.Label(editor, style="Panel.TLabel")
         self.duration_label.grid(row=5, column=0, sticky="w", pady=(5, 8))
-        self.chapter_box = ttk.Combobox(editor, state="readonly", textvariable=self.chapter)
-        self.chapter_box.grid(row=6, column=0, sticky="ew")
-        self.chapter_box.bind("<<ComboboxSelected>>", self.select_chapter)
-        self.chapter_box.grid_remove()
+        chapters = ttk.Frame(editor, style="Panel.TFrame")
+        chapters.grid(row=6, column=0, sticky="ew", pady=(5, 0))
+        chapters.columnconfigure(0, weight=1)
+        chapter_header = ttk.Frame(chapters, style="Panel.TFrame")
+        chapter_header.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 5))
+        ttk.Label(chapter_header, text="Chapters", style="Heading.TLabel").pack(side="left")
+        self.chapter_note = ttk.Label(chapter_header, style="PanelMuted.TLabel")
+        self.chapter_note.pack(side="left", padx=(9, 0))
+        self.chapter_list = ttk.Treeview(
+            chapters, columns=("start", "title", "length"), displaycolumns=("start", "title", "length"),
+            height=3, selectmode="browse", show="headings", style="Chapters.Treeview",
+        )
+        self.chapter_list.heading("start", text="Starts")
+        self.chapter_list.heading("title", text="Chapter")
+        self.chapter_list.heading("length", text="Length", anchor="e")
+        self.chapter_list.column("start", stretch=False, anchor="w")
+        self.chapter_list.column("title", stretch=True, anchor="w")
+        self.chapter_list.column("length", stretch=False, anchor="e")
+        self.chapter_list.grid(row=1, column=0, sticky="ew")
+        self.chapter_list.bind("<<TreeviewSelect>>", self.select_chapter)
+        self.chapter_scroll = ttk.Scrollbar(chapters, orient="vertical", command=self.chapter_list.yview)
+        self.chapter_scroll.grid(row=1, column=1, sticky="ns")
+        self.chapter_list.configure(yscrollcommand=self.chapter_scroll.set)
 
-        share = ttk.Frame(body, padding=14, style="Panel.TFrame")
+        self.share = share = ttk.Frame(body, padding=14, style="Panel.TFrame")
         share.grid(row=0, column=1, sticky="nsew")
         ttk.Label(share, text="Share", style="Heading.TLabel").pack(anchor="w")
         self.copy_button = ttk.Button(share, text="Copy share text", command=self.copy_link)
         self.copy_button.pack(fill="x", pady=(8, 0))
-        self.link_note = ttk.Label(share, style="Panel.TLabel", wraplength=260)
+        self.link_note = ttk.Label(share, style="PanelMuted.TLabel")
         self.link_note.pack(anchor="w", pady=(3, 9))
         self.download_button = ttk.Button(share, text="Download source for export", command=self.download)
         self.download_button.pack(fill="x")
-        self.permission_note = ttk.Label(share, text="Use media you own or have permission to use.", style="Panel.TLabel", wraplength=250)
+        self.permission_note = ttk.Label(share, text="Use media you own or have permission to use.", style="PanelMuted.TLabel")
         self.permission_note.pack(anchor="w", pady=(3, 0))
         ttk.Separator(share).pack(fill="x", pady=12)
         ttk.Label(share, text="Export MP4", style="Heading.TLabel").pack(anchor="w")
@@ -314,12 +359,112 @@ class ClipMaker:
         self.trim_button.pack(side="left", padx=(6, 0))
         self.export_button = ttk.Button(share, text="Export MP4", style="Action.TButton", command=self.export)
         self.export_button.pack(fill="x")
-        ttk.Label(share, textvariable=self.export_status, style="Panel.TLabel", wraplength=255).pack(anchor="w", pady=(7, 0))
+        self.export_feedback = ttk.Label(share, textvariable=self.export_status, style="Panel.TLabel")
+        self.export_feedback.pack(anchor="w", pady=(7, 0))
         self.reveal_button = ttk.Button(share, text="Show in folder", command=self.reveal)
         self.reveal_button.pack(anchor="w", pady=(3, 0))
         self.set_chapters([])
+        self.apply_theme()
+        root.update_idletasks()
+        self.apply_dpi(self.window_dpi(), initial=True)
         self.update_controls()
         self.url_entry.focus_set()
+
+    def top_hwnd(self):
+        user = ctypes.windll.user32
+        user.GetAncestor.restype = ctypes.c_void_p
+        return user.GetAncestor(ctypes.c_void_p(self.root.winfo_id()), 2)
+
+    def window_dpi(self):
+        try:
+            return ctypes.windll.user32.GetDpiForWindow(ctypes.c_void_p(self.top_hwnd())) or 96
+        except AttributeError:
+            return 96
+
+    def pixels(self, value):
+        return round(value * self.dpi / 96)
+
+    def apply_dpi(self, dpi, initial=False):
+        self.dpi = dpi
+        self.root.tk.call("tk", "scaling", dpi / 72)
+        px = self.pixels
+        for name, size in (("body", 14), ("title", 26), ("heading", 16), ("size", 22)):
+            self.fonts[name].configure(size=-px(size))
+        self.style.configure("TButton", padding=(px(10), px(6)))
+        self.style.configure("TCombobox", padding=(px(5), px(4)))
+        self.style.configure("Chapters.Treeview", rowheight=px(28))
+        self.style.configure("Chapters.Treeview.Heading", padding=(px(5), px(4)))
+        self.main.configure(padding=px(16))
+        self.editor.configure(padding=px(12))
+        self.share.configure(padding=px(14))
+        self.body.columnconfigure(1, minsize=px(310))
+        self.editor.rowconfigure(0, minsize=px(205))
+        self.editor.grid_configure(padx=(0, px(12)))
+        self.chapter_list.column("start", width=px(64), minwidth=px(55))
+        self.chapter_list.column("title", width=px(170), minwidth=px(115))
+        self.chapter_list.column("length", width=px(66), minwidth=px(55))
+        self.track.configure(height=px(12))
+        for label in (self.link_note, self.permission_note, self.export_feedback):
+            label.configure(wraplength=px(270))
+        self.source_status.configure(wraplength=px(870))
+        screen_width = self.root.winfo_screenwidth()
+        screen_height = self.root.winfo_screenheight()
+        self.root.minsize(min(px(870), int(screen_width * .94)), min(px(650), int(screen_height * .9)))
+        if initial:
+            width = min(px(1140), int(screen_width * .94))
+            height = min(px(820), int(screen_height * .92))
+            self.root.geometry(f"{width}x{height}")
+
+    def apply_theme(self):
+        self.palette = p = PALETTES[self.theme]
+        style = self.style
+        self.root.configure(background=p["background"])
+        style.configure(".", font=self.fonts["body"], foreground=p["text"], background=p["background"],
+                        bordercolor=p["border"], lightcolor=p["border"], darkcolor=p["border"],
+                        troughcolor=p["field"], selectbackground=p["selected"], selectforeground=p["text"])
+        style.configure("Panel.TFrame", background=p["panel"])
+        style.configure("Panel.TLabel", background=p["panel"])
+        style.configure("Muted.TLabel", foreground=p["muted"])
+        style.configure("PanelMuted.TLabel", background=p["panel"], foreground=p["muted"])
+        style.configure("Heading.TLabel", background=p["panel"], font=self.fonts["heading"])
+        style.configure("Title.TLabel", font=self.fonts["title"])
+        style.configure("Size.TLabel", background=p["panel"], font=self.fonts["size"])
+        style.configure("TButton", background=p["field"], foreground=p["text"], focuscolor=p["accent"])
+        style.map("TButton", background=[("active", p["hover"])], foreground=[("disabled", p["disabled"])])
+        style.configure("Action.TButton", background=p["accent"], foreground=p["on_accent"], bordercolor=p["accent"])
+        style.map("Action.TButton", background=[("disabled", p["field"]), ("active", p["selected"])],
+                  foreground=[("disabled", p["disabled"]), ("active", p["text"])])
+        style.configure("TEntry", fieldbackground=p["field"], foreground=p["text"], insertcolor=p["text"])
+        style.map("TEntry", fieldbackground=[("disabled", p["field"])], foreground=[("disabled", p["disabled"])])
+        style.configure("TCombobox", fieldbackground=p["field"], foreground=p["text"], arrowcolor=p["text"])
+        style.map("TCombobox", fieldbackground=[("readonly", p["field"])], selectforeground=[("readonly", p["text"])],
+                  selectbackground=[("readonly", p["field"])], foreground=[("disabled", p["disabled"])])
+        style.configure("Chapters.Treeview", background=p["field"], fieldbackground=p["field"], foreground=p["text"])
+        style.configure("Chapters.Treeview.Heading", background=p["panel"], foreground=p["muted"], font=self.fonts["heading"])
+        style.map("Chapters.Treeview", background=[("selected", p["selected"])], foreground=[("selected", p["text"])])
+        for combobox in (self.preset_picker, self.limit_picker):
+            popdown = self.root.tk.call("ttk::combobox::PopdownWindow", str(combobox))
+            self.root.tk.call(str(popdown) + ".f.l", "configure", "-background", p["field"], "-foreground", p["text"],
+                              "-selectbackground", p["selected"], "-selectforeground", p["text"])
+        self.video.configure(background=p["stage"])
+        self.placeholder.configure(background=p["stage"], foreground=p["stage_text"])
+        self.track.configure(background=p["field"])
+        self.theme_button.configure(text="Light mode" if self.theme == "dark" else "Dark mode")
+        try:
+            enabled = ctypes.c_int(self.theme == "dark")
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(self.top_hwnd()), 20, ctypes.byref(enabled), ctypes.sizeof(enabled))
+        except OSError:
+            pass
+        self.paint_track()
+
+    def toggle_theme(self):
+        self.theme = "light" if self.theme == "dark" else "dark"
+        self.apply_theme()
+        try:
+            self.settings.parent.mkdir(parents=True, exist_ok=True)
+            self.settings.write_text(json.dumps({"theme": self.theme}), encoding="utf-8")
+        except OSError:
+            pass
 
     @staticmethod
     def enable(widget, enabled):
@@ -327,7 +472,7 @@ class ClipMaker:
 
     def update_controls(self):
         ready = bool(self.source or self.youtube)
-        media = bool(self.preview_location and self.player)
+        media = bool(self.preview_location and self.player or self.showing_youtube and self.embedded and self.embedded.ready)
         estimate = (self.end - self.start) * PRESETS[self.preset.get().lower()] / 8 if self.valid_range else 0
         limit = LIMITS[self.limit.get()]
         oversized = estimate > limit or self.over_limit
@@ -335,8 +480,9 @@ class ClipMaker:
             estimate = min(estimate, limit * .95)
         for widget in (self.load_button, self.open_button, self.url_entry, self.preset_picker, self.limit_picker):
             self.enable(widget, not self.busy)
-        for widget in (self.start_entry, self.end_entry, self.chapter_box):
+        for widget in (self.start_entry, self.end_entry):
             self.enable(widget, ready and not self.busy)
+        self.enable(self.watch_button, bool(self.youtube))
         for widget in (self.play_button, self.seek):
             self.enable(widget, media)
         for widget in (self.mark_start, self.mark_end):
@@ -357,14 +503,24 @@ class ClipMaker:
 
     def paint_track(self):
         self.track.delete("all")
-        if not self.length or not self.valid_range:
+        if not self.length:
             return
         width = self.track.winfo_width()
-        self.track.create_rectangle(width * self.start / self.length, 0, width * self.end / self.length, 11, fill="#82ba9c", outline="")
+        height = self.track.winfo_height()
+        if self.valid_range:
+            self.track.create_rectangle(width * self.start / self.length, 0, width * self.end / self.length,
+                                        height, fill=self.palette["selected"], outline="")
+        for start, _ in self.chapter_ranges:
+            if 0 < start < self.length:
+                x = width * start / self.length
+                self.track.create_line(x, 0, x, height, fill=self.palette["muted"], width=self.pixels(1))
         position = min(width - 1, width * self.position / self.length)
-        self.track.create_line(position, 0, position, 11, fill="#172b21", width=2)
+        self.track.create_line(position, 0, position, height, fill=self.palette["accent"], width=self.pixels(2))
 
     def tick(self):
+        dpi = self.window_dpi()
+        if dpi != self.dpi:
+            self.apply_dpi(dpi)
         while not self.completed.empty():
             callback, result, error = self.completed.get_nowait()
             self.busy = False
@@ -377,7 +533,13 @@ class ClipMaker:
             else:
                 callback(result)
             self.update_controls()
-        if self.player and self.preview_location:
+        if self.showing_youtube and self.embedded:
+            was_ready = self.embedded.ready
+            for item in self.embedded.poll():
+                self.youtube_event(item)
+            if was_ready != self.embedded.ready:
+                self.update_controls()
+        elif self.player and self.preview_location:
             state = self.player.state
             if self.pending_seek is not None and self.player.seek(self.pending_seek):
                 self.pending_seek = None
@@ -388,12 +550,39 @@ class ClipMaker:
             if state == 7 and self.last_player_state != 7:
                 self.status.set("The video could not play. Try opening a local copy.")
             self.last_player_state = state
-            if not self.dragging:
-                self.seek.set(self.position)
-            self.clock.configure(text=f"{stamp(self.position)} / {stamp(self.length)}")
-            self.play_button.configure(text="Pause" if state in (1, 2, 3) else "Play")
-            self.paint_track()
+            self.update_position(state in (1, 2, 3))
         self.root.after(90, self.tick)
+
+    def update_position(self, playing):
+        if not self.dragging:
+            self.seek.set(self.position)
+        self.clock.configure(text=f"{stamp(self.position)} / {stamp(self.length)}")
+        self.play_button.configure(text="Pause" if playing else "Play")
+        self.paint_track()
+
+    def youtube_event(self, item):
+        if "error" in item:
+            self.youtube_error = item["error"]
+            self.status.set(item["error"])
+            return
+        if not item.get("ready"):
+            return
+        duration = item.get("duration")
+        if not self.length and isinstance(duration, (int, float)) and duration > 0:
+            self.length = duration
+            self.seek.configure(to=duration)
+            if self.end > duration:
+                self.set_range(0, min(30, duration))
+        self.position = item.get("time") or 0
+        self.youtube_running = item.get("state") in (1, 3)
+        if self.range_playing and self.position >= self.end:
+            self.embedded.send("pause")
+            self.range_playing = False
+        self.update_position(self.youtube_running)
+
+    def resize_player(self, event):
+        if self.embedded:
+            self.embedded.resize(event.width, event.height)
 
     def task(self, message, work, callback):
         if self.busy:
@@ -411,10 +600,15 @@ class ClipMaker:
         threading.Thread(target=execute, daemon=True).start()
 
     def set_range(self, start, end):
+        self.setting_range = True
         self.start_text.set(stamp(start))
         self.end_text.set(stamp(end))
+        self.setting_range = False
+        self.range_changed()
 
     def range_changed(self, *_args):
+        if self.setting_range:
+            return
         try:
             start, end = parse_time(self.start_text.get()), parse_time(self.end_text.get())
             self.valid_range = math.isfinite(start) and math.isfinite(end) and 0 <= start <= end
@@ -423,6 +617,11 @@ class ClipMaker:
                 self.start, self.end = start, end
         except (ValueError, OverflowError):
             self.valid_range = False
+        selected = self.chapter_list.selection()
+        if selected:
+            start, end = self.chapter_ranges[int(selected[0])]
+            if not self.valid_range or abs(start - self.start) >= .001 or abs(end - self.end) >= .001:
+                self.chapter_list.selection_remove(*selected)
         self.reset_fit()
 
     def reset_fit(self, _event=None):
@@ -432,35 +631,46 @@ class ClipMaker:
         self.update_controls()
 
     def set_chapters(self, chapters):
+        self.chapter_list.delete(*self.chapter_list.get_children())
         self.chapter_ranges = []
-        titles = []
         for chapter in chapters:
             start = chapter.get("start_time")
             end = chapter.get("end_time")
             if not isinstance(start, (int, float)) or not isinstance(end, (int, float)) or not 0 <= start < end:
                 continue
-            titles.append(f"{stamp(start)}  {chapter.get('title') or 'Chapter'}")
+            index = len(self.chapter_ranges)
             self.chapter_ranges.append((start, end))
-        self.chapter_box.configure(values=titles)
-        self.chapter.set("Choose a chapter")
-        if titles:
-            self.chapter_box.grid()
+            title = " ".join((chapter.get("title") or "Chapter").split())
+            self.chapter_list.insert("", "end", iid=str(index), values=(stamp(start), title, stamp(end - start)))
+        if self.chapter_ranges:
+            self.chapter_note.configure(text="Select a chapter to jump there and set the clip range.")
+            self.chapter_list.grid()
+            self.chapter_scroll.grid()
         else:
-            self.chapter_box.grid_remove()
+            self.chapter_note.configure(text="No chapters available.")
+            self.chapter_list.grid_remove()
+            self.chapter_scroll.grid_remove()
 
     def select_chapter(self, _event):
-        index = self.chapter_box.current()
-        if index >= 0:
-            start, end = self.chapter_ranges[index]
-            if self.length and end > self.length + .001:
-                self.status.set("That chapter is outside the attached source.")
-                return
-            self.set_range(start, end)
-            self.goto(start)
+        selected = self.chapter_list.selection()
+        if not selected or self.busy:
+            return
+        start, end = self.chapter_ranges[int(selected[0])]
+        if self.length and end > self.length + .001:
+            self.chapter_list.selection_remove(*selected)
+            self.status.set("That chapter is outside the attached source.")
+            return
+        self.range_playing = False
+        self.set_range(start, end)
+        self.goto(start)
 
     def reset_source(self):
+        if self.embedded:
+            self.embedded.hide()
         if self.player:
             self.player.stop()
+        self.showing_youtube = self.youtube_running = False
+        self.youtube_error = None
         self.placeholder.place(relx=.5, rely=.5, anchor="center")
         self.source = self.youtube = self.preview_location = None
         self.youtube_title = None
@@ -483,20 +693,24 @@ class ClipMaker:
         self.reset_source()
         self.youtube = url
         self.set_range(0, 30)
-        self.task("Loading YouTube video and chapters…", lambda: youtube_preview(url), self.youtube_ready)
+        try:
+            self.root.update_idletasks()
+            if not self.embedded:
+                self.embedded = YouTubeSurface(self.video, self.scratch)
+            self.showing_youtube = True
+            self.placeholder.place_forget()
+            self.embedded.load(url.rsplit("=", 1)[-1])
+        except ClipError as exc:
+            self.youtube_error = str(exc)
+        self.task("Loading YouTube chapters…", lambda: fetch_youtube(url), self.youtube_ready)
 
-    def youtube_ready(self, result):
-        info, stream = result
+    def youtube_ready(self, info):
         self.youtube_title = " ".join((info.get("title") or "").split())
-        self.length = info.get("duration") or 0
+        self.length = info.get("duration") or self.length
         self.seek.configure(to=self.length or 30)
         self.set_range(0, min(self.length or 30, 30))
         self.set_chapters(info.get("chapters") or [])
-        self.status.set(info.get("title") or "YouTube video")
-        if stream:
-            self.open_preview(stream, True)
-        else:
-            self.status.set("YouTube playback is unavailable for this video. You can attach a local source or copy a start link.")
+        self.status.set(self.youtube_error or self.youtube_title or "YouTube video")
 
     def open_file(self):
         path = filedialog.askopenfilename(title="Open source video", filetypes=VIDEO_FILES, parent=self.root)
@@ -521,6 +735,9 @@ class ClipMaker:
             self.goto(self.start)
 
     def open_preview(self, location, stream):
+        if self.embedded:
+            self.embedded.hide()
+        self.showing_youtube = False
         try:
             if not self.player:
                 self.root.update_idletasks()
@@ -536,10 +753,16 @@ class ClipMaker:
         self.update_controls()
 
     def goto(self, seconds):
-        if self.player and self.preview_location:
+        if self.showing_youtube and self.embedded:
+            self.embedded.send("seek", seconds)
+        elif self.player and self.preview_location:
             self.pending_seek = None if self.player.seek(seconds) else seconds
 
     def toggle_play(self):
+        if self.showing_youtube and self.embedded:
+            self.range_playing = False
+            self.embedded.send("pause" if self.youtube_running else "play")
+            return
         if not self.player:
             return
         self.range_playing = False
@@ -552,7 +775,10 @@ class ClipMaker:
             self.status.set(str(exc))
 
     def play_selection(self):
-        if self.player and self.valid_range:
+        if self.showing_youtube and self.embedded and self.valid_range:
+            self.embedded.send("selection", self.start)
+            self.range_playing = True
+        elif self.player and self.valid_range:
             try:
                 self.player.play()
                 self.goto(self.start)
@@ -578,6 +804,10 @@ class ClipMaker:
             self.root.clipboard_clear()
             self.root.clipboard_append(text)
             self.status.set("Share text copied with the full video link.")
+
+    def watch_source(self):
+        if self.youtube:
+            webbrowser.open(self.youtube)
 
     def download(self):
         url = self.youtube
@@ -628,10 +858,13 @@ class ClipMaker:
             return
         if self.player:
             self.player.close()
+        if self.embedded:
+            self.embedded.close()
         self.root.destroy()
 
 
 def main():
+    set_dpi_awareness()
     root = tk.Tk()
     with tempfile.TemporaryDirectory(prefix="youtube-clip-maker-") as scratch:
         app = ClipMaker(root, scratch)

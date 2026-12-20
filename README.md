@@ -4,9 +4,11 @@ A native Windows app for sharing YouTube start links and saving excerpts as MP4.
 
 ## Run on Windows
 
-Double-click **YouTube Clip Maker.exe**. The executable includes Python and the YouTube helper. It uses an installed copy of 64-bit VLC 3 for playback, FFmpeg and FFprobe on PATH for export, and Node.js or Deno for YouTube support.
+Double-click **YouTube Clip Maker.exe**. The executable includes Python and the YouTube helper. It uses the Microsoft Edge WebView2 Runtime for YouTube’s official player, an installed copy of 64-bit VLC 3 for local playback, and FFmpeg and FFprobe on PATH for export. Node.js or Deno supports YouTube chapter lookup and source downloads.
 
-The window opens before media inspection begins. Local videos play from disk. YouTube video can start streaming once the extractor finds a compatible stream. When a stream is unavailable, a matching local video can be opened in the player.
+The window opens before media inspection begins. Local videos play from disk, and YouTube loads its official player in the desktop preview. Hover over that player for YouTube’s controls. When YouTube blocks embedding for a video, **Open on YouTube** opens the original. Select a row in **Chapters** to jump to that section and fill in the clip range.
+
+**Dark mode** and **Light mode** change the desktop interface. The app remembers the choice. Window layout and text scale to the display’s DPI.
 
 ## Share and export
 

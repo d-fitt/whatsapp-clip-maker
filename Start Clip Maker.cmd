@@ -21,6 +21,11 @@ if errorlevel 1 (
   "%CLIP_PYTHON%" -m pip install -r requirements.txt
   if errorlevel 1 echo YouTube lookup is unavailable. Local clips and start links still work.
 )
+if not exist "work\native-build\player_runtime\EmbeddedPlayer.dll" (
+  echo Preparing the embedded YouTube player...
+  "%CLIP_PYTHON%" -m pip install -r requirements-build.txt
+  if not errorlevel 1 "%CLIP_PYTHON%" build_windows.py --prepare-player
+)
 "%CLIP_PYTHON%" windows_app.py
 if errorlevel 1 goto failed
 exit /b 0
